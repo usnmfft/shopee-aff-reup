@@ -67,6 +67,8 @@ class Campaign(Base):
     created_at = Column(DateTime, default=utc_now)
     updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
+    checkpoint_video_id = Column(String, nullable=True)
+    checkpoint_initialized = Column(Boolean, default=False)
     videos = relationship("Video", back_populates="campaign")
 
 

@@ -217,6 +217,48 @@ def sync_campaign_content(
         if not entries:
             raise ValueError("Nguồn nội dung không trả về video hợp lệ để đưa vào hàng chờ.")
 
+        # --- Checkpoint logic: lần đầu chỉ lưu checkpoint, không đăng video cũ ---
+        if not campaign.checkpoint_initialized:
+            campaign.checkpoint_video_id = entries[-1].original_id  # video mới nhất
+            campaign.checkpoint_initialized = True
+            set_campaign_sync_state(campaign, "completed", None, utc_now())
+            db.commit()
+            record_event(
+                "campaign",
+                "info",
+                "Đã khởi tạo checkpoint cho chiến dịch (không đăng video cũ).",
+                db=db,
+                details={"campaign_id": campaign_id, "checkpoint_video_id": entries[-1].original_id},
+            )
+            return {"ok": True, "campaign_id": campaign_id, "videos_added": 0, "message": "Đã khởi tạo checkpoint."}
+
+        # Chỉ lấy video mới hơn checkpoint
+        if campaign.checkpoint_video_id:
+            new_entries = []
+            found_checkpoint = False
+            for entry in entries:  # entries: cũ → mới
+                if entry.original_id == campaign.checkpoint_video_id:
+                    found_checkpoint = True
+                    continue
+                if found_checkpoint:
+                    new_entries.append(entry)
+            if not new_entries:
+                set_campaign_sync_state(campaign, "completed", None, utc_now())
+                db.commit()
+                record_event(
+                    "campaign",
+                    "info",
+                    "Đồng bộ chiến dịch hoàn tất — không có video mới.",
+                    db=db,
+                    details={"campaign_id": campaign_id, "videos_added": 0},
+                )
+                return {"ok": True, "campaign_id": campaign_id, "videos_added": 0}
+            # Cập nhật checkpoint = video mới nhất
+            campaign.checkpoint_video_id = new_entries[-1].original_id
+            db.commit()
+            entries = new_entries
+        # --- End checkpoint logic ---
+
         start_time = build_source_page_publish_time(
             db,
             campaign.target_page_id,

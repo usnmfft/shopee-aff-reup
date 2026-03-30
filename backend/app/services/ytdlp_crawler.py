@@ -26,11 +26,12 @@ class NormalizedMediaEntry:
     source_kind: str
 
 
-def extract_metadata(url: str):
+def extract_metadata(url: str, max_entries: int = 20):
     ydl_opts = {
         "skip_download": True,
         "quiet": True,
-        "extract_flat": False,
+        "extract_flat": True,
+        "playlistend": max_entries,
     }
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
