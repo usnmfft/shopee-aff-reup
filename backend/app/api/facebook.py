@@ -1,14 +1,20 @@
 from fastapi import APIRouter, Depends, HTTPException
+from app.api.auth import require_authenticated_user
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, Field
 from app.core.database import get_db
-from app.models.models import FacebookPage
+from app.models.models import FacebookPage, User
 from app.services.observability import record_event
 from app.services.security import decrypt_secret, encrypt_secret, is_secret_encrypted, mask_secret
-from app.services.fb_graph import inspect_page_access, inspect_page_messenger_subscription, subscribe_page_to_app
+from app.services.fb_graph import get_user_pages, inspect_page_access, inspect_page_messenger_subscription, subscribe_page_to_app
 
 router = APIRouter(prefix="/facebook", tags=["Trang Facebook"])
 PAGE_WEBHOOK_REQUIRED_FIELDS = ("messages", "feed")
+
+
+class LoadPagesRequest(BaseModel):
+    user_access_token: str
+
 
 class FacebookPageCreate(BaseModel):
     page_id: str
@@ -280,3 +286,14 @@ def subscribe_facebook_page_messages(page_id: str, db: Session = Depends(get_db)
         "validation": validation,
         "messenger_connection": messenger_connection,
     }
+
+
+@router.post("/load-pages")
+def load_user_pages(
+    body: LoadPagesRequest,
+    _: User = Depends(require_authenticated_user),
+):
+    result = get_user_pages(body.user_access_token.strip())
+    if isinstance(result, dict) and "error" in result:
+        raise HTTPException(status_code=400, detail=result["error"])
+    return {"pages": result}

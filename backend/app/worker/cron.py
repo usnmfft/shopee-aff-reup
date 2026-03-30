@@ -1,3 +1,4 @@
+import random
 import os
 import socket
 import traceback
@@ -9,9 +10,10 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import SessionLocal
 from app.core.time import utc_now
-from app.models.models import Campaign, CampaignStatus, FacebookPage, Video, VideoStatus
+from app.models.models import AffLink, Campaign, CampaignStatus, FacebookPage, Video, VideoStatus
 from app.services.ai_generator import generate_caption
-from app.services.fb_graph import upload_video_to_facebook
+from app.services.fb_graph import post_comment_to_fb, upload_video_to_facebook
+from app.services.campaign_jobs import sync_campaign_content
 from app.services.observability import record_event, update_worker_heartbeat
 from app.services.security import decrypt_secret
 from app.worker.tasks import process_task_queue
@@ -106,6 +108,24 @@ def auto_post_job():
                     db=db,
                     details={"video_id": str(vid.id), "page_id": page.page_id, "fb_post_id": vid.fb_post_id},
                 )
+
+                # Auto comment aff link
+                try:
+                    active_links = db.query(AffLink).filter(AffLink.is_active == True).all()
+                    if active_links:
+                        chosen = random.choice(active_links)
+                        comment_text = f"{chosen.text_template} {chosen.url}".strip()
+                        comment_res = post_comment_to_fb(vid.fb_post_id, comment_text, access_token)
+                        if "id" in comment_res:
+                            record_event("video", "info", "Đã comment link aff thành công.",
+                                db=db, details={"video_id": str(vid.id), "comment_id": comment_res["id"]})
+                        else:
+                            record_event("video", "warning", "Comment link aff thất bại.",
+                                db=db, details={"video_id": str(vid.id), "error": comment_res.get("error")})
+                except Exception as exc:
+                    record_event("video", "warning", "Lỗi khi comment link aff.",
+                        db=db, details={"video_id": str(vid.id), "error": str(exc)})
+
                 if vid.file_path and os.path.exists(vid.file_path):
                     try:
                         os.remove(vid.file_path)
@@ -158,6 +178,34 @@ def heartbeat_job():
     update_worker_heartbeat(WORKER_NAME, app_role=settings.APP_ROLE, status="idle")
 
 
+
+def auto_sync_campaigns_job():
+    db = SessionLocal()
+    update_worker_heartbeat(WORKER_NAME, app_role=settings.APP_ROLE, status="auto-sync campaigns", db=db)
+    try:
+        campaigns = db.query(Campaign).filter(Campaign.status == CampaignStatus.active).all()
+        if not campaigns:
+            return
+        record_event("campaign", "info", f"Auto-sync: bắt đầu đồng bộ {len(campaigns)} chiến dịch.", db=db)
+        for campaign in campaigns:
+            if not campaign.source_url:
+                continue
+            try:
+                sync_campaign_content(
+                    campaign_id=str(campaign.id),
+                    source_url=campaign.source_url,
+                    source_platform=campaign.source_platform,
+                    source_kind=campaign.source_kind,
+                )
+            except Exception as exc:
+                record_event("campaign", "warning", "Auto-sync: lỗi khi đồng bộ chiến dịch.",
+                    db=db, details={"campaign_id": str(campaign.id), "error": str(exc)})
+    except Exception as exc:
+        record_event("campaign", "error", "Auto-sync: lỗi hệ thống.", db=db, details={"error": str(exc)})
+    finally:
+        update_worker_heartbeat(WORKER_NAME, app_role=settings.APP_ROLE, status="idle", db=db)
+        db.close()
+
 def start_scheduler():
     if not scheduler.get_job("auto_post_job"):
         scheduler.add_job(
@@ -175,6 +223,16 @@ def start_scheduler():
             "interval",
             id="process_task_queue_job",
             seconds=settings.TASK_QUEUE_POLL_SECONDS,
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+        )
+    if not scheduler.get_job("auto_sync_campaigns_job"):
+        scheduler.add_job(
+            auto_sync_campaigns_job,
+            "interval",
+            id="auto_sync_campaigns_job",
+            minutes=10,
             replace_existing=True,
             max_instances=1,
             coalesce=True,

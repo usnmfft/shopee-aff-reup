@@ -15,6 +15,7 @@ import {
   Filter,
   Globe2,
   KeyRound,
+  Link2,
   LogOut,
   Menu,
   MessagesSquare,
@@ -125,6 +126,7 @@ const NAV_ITEMS = [
   { id: 'engagement', label: 'Tương tác', description: 'Bình luận và phản hồi AI.', icon: Bot },
   { id: 'messages', label: 'Tin nhắn AI', description: 'Prompt và inbox tự động.', icon: MessagesSquare },
   { id: 'operations', label: 'Vận hành', description: 'Worker, queue và log.', icon: Server },
+  { id: 'aff-links', label: 'Link Aff', description: 'Quản lý link liên kết Shopee.', icon: Link2 },
   { id: 'security', label: 'Bảo mật', description: 'Phiên, mật khẩu, người dùng.', icon: ShieldCheck },
 ];
 
@@ -771,6 +773,9 @@ function App() {
   const [formData, setFormData] = useState({ name: '', source_url: '', auto_post: false, target_page_id: '', schedule_interval: 30 });
   const [fbPages, setFbPages] = useState([]);
   const [fbForm, setFbForm] = useState({ page_id: '', page_name: '', long_lived_access_token: '' });
+  const [userToken, setUserToken] = useState('');
+  const [loadedPages, setLoadedPages] = useState([]);
+  const [loadingPages, setLoadingPages] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [stats, setStats] = useState(DEFAULT_STATS);
   const [page, setPage] = useState(1);
@@ -795,6 +800,8 @@ function App() {
   const [events, setEvents] = useState([]);
   const [workers, setWorkers] = useState([]);
   const [users, setUsers] = useState([]);
+  const [affLinks, setAffLinks] = useState([]);
+  const [affLinkForm, setAffLinkForm] = useState({ url: '', text_template: 'Shop đây nè 👉' });
   const [runtimeConfig, setRuntimeConfig] = useState(null);
   const [runtimeForm, setRuntimeForm] = useState(DEFAULT_RUNTIME_FORM);
   const [replyAutomationDrafts, setReplyAutomationDrafts] = useState({});
@@ -916,7 +923,7 @@ function App() {
       if (filters.campaignId !== 'all') params.set('campaign_id', filters.campaignId);
       if (filters.sourcePlatform !== 'all') params.set('source_platform', filters.sourcePlatform);
 
-      const [campaignsData, statsData, videosData, fbData, logsData, conversationsData, systemData, healthData, taskData, eventData, workerData, userData] = await Promise.all([
+      const [campaignsData, statsData, videosData, fbData, logsData, conversationsData, systemData, healthData, taskData, eventData, workerData, userData, affLinksData] = await Promise.all([
         requestJson(`${API_URL}/campaigns/`),
         requestJson(`${API_URL}/campaigns/stats`),
         requestJson(`${API_URL}/campaigns/videos?${params.toString()}`),
@@ -929,6 +936,7 @@ function App() {
         requestJson(`${API_URL}/system/events?limit=${SYSTEM_EVENT_FETCH_LIMIT}`),
         requestJson(`${API_URL}/system/workers`),
         meData?.role === 'admin' ? requestJson(`${API_URL}/users/`) : Promise.resolve({ users: [] }),
+        requestJson(`${API_URL}/aff-links/`),
       ]);
 
       setCurrentUser(meData);
@@ -947,6 +955,7 @@ function App() {
       setEvents(eventData.events || []);
       setWorkers(workerData.workers || []);
       setUsers(userData.users || []);
+      setAffLinks(Array.isArray(affLinksData) ? affLinksData : []);
       setLastUpdatedAt(new Date().toISOString());
     } catch (error) {
       showNotice('error', error.message);
@@ -1844,6 +1853,46 @@ function App() {
       </Panel>
 
       <Panel className="2xl:col-span-5" eyebrow="Fanpage" title="Kết nối hoặc cập nhật trang Facebook">
+        <div className="mb-6 space-y-3 rounded-[20px] border border-white/8 bg-white/[0.02] p-4">
+          <span className="block text-xs uppercase tracking-[0.24em] text-[var(--text-muted)]">Tải tự động từ User Access Token</span>
+          <div className="flex gap-2">
+            <input type="password" className={cx(FIELD_CLASS, 'flex-1')} placeholder="Dán User Access Token" value={userToken} onChange={(event) => setUserToken(event.target.value)} />
+            <button type="button" disabled={!userToken.trim() || loadingPages} className={BUTTON_PRIMARY} onClick={async () => {
+              setLoadingPages(true);
+              setLoadedPages([]);
+              try {
+                const data = await requestJson(`${API_URL}/facebook/load-pages`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ user_access_token: userToken }),
+                });
+                if (data?.pages?.length) {
+                  setLoadedPages(data.pages);
+                  showNotice('success', `Tìm thấy ${data.pages.length} fanpage.`);
+                } else {
+                  showNotice('error', 'Không tìm thấy fanpage nào.');
+                }
+              } catch (err) {
+                showNotice('error', err.message || 'Lỗi khi tải danh sách page.');
+              } finally {
+                setLoadingPages(false);
+              }
+            }}>
+              {loadingPages ? 'Đang tải...' : 'Tải danh sách page'}
+            </button>
+          </div>
+          {loadedPages.length > 0 && (
+            <select className={FIELD_CLASS} defaultValue="" onChange={(event) => {
+              const selected = loadedPages.find((p) => p.page_id === event.target.value);
+              if (selected) {
+                setFbForm({ page_id: selected.page_id, page_name: selected.page_name, long_lived_access_token: selected.access_token });
+              }
+            }}>
+              <option value="" disabled>— Chọn fanpage —</option>
+              {loadedPages.map((p) => <option key={p.page_id} value={p.page_id} style={{ color: '#06101a' }}>{p.page_name} ({p.page_id})</option>)}
+            </select>
+          )}
+        </div>
         <form onSubmit={handleFbSubmit} className="space-y-4">
           <label className="block space-y-2">
             <span className="text-xs uppercase tracking-[0.24em] text-[var(--text-muted)]">Mã trang</span>
@@ -2849,6 +2898,112 @@ function App() {
     </div>
   );
 
+  const handleCreateAffLink = async (event) => {
+    event.preventDefault();
+    setBusy('create-aff-link', true);
+    try {
+      await requestJson(`${API_URL}/aff-links/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: affLinkForm.url, text_template: affLinkForm.text_template }),
+      });
+      setAffLinkForm({ url: '', text_template: 'Shop đây nè 👉' });
+      showNotice('success', 'Đã thêm link liên kết mới.');
+      fetchDashboard();
+    } catch (error) {
+      showNotice('error', error.message);
+    } finally {
+      setBusy('create-aff-link', false);
+    }
+  };
+
+  const handleToggleAffLink = async (linkId, currentActive) => {
+    setBusy(`aff-toggle-${linkId}`, true);
+    try {
+      await requestJson(`${API_URL}/aff-links/${linkId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ is_active: !currentActive }),
+      });
+      fetchDashboard();
+    } catch (error) {
+      showNotice('error', error.message);
+    } finally {
+      setBusy(`aff-toggle-${linkId}`, false);
+    }
+  };
+
+  const handleDeleteAffLink = async (linkId) => {
+    if (!confirm('Xóa link liên kết này?')) return;
+    setBusy(`aff-delete-${linkId}`, true);
+    try {
+      await requestJson(`${API_URL}/aff-links/${linkId}`, { method: 'DELETE' });
+      showNotice('success', 'Đã xóa link liên kết.');
+      fetchDashboard();
+    } catch (error) {
+      showNotice('error', error.message);
+    } finally {
+      setBusy(`aff-delete-${linkId}`, false);
+    }
+  };
+
+  const renderAffLinksSection = () => (
+    <div className="grid gap-6 2xl:grid-cols-12">
+      <Panel className="2xl:col-span-5" eyebrow="Thêm mới" title="Tạo link liên kết">
+        <form onSubmit={handleCreateAffLink} className="space-y-4">
+          <label className="block space-y-2">
+            <span className="text-xs uppercase tracking-[0.24em] text-[var(--text-muted)]">URL liên kết</span>
+            <input type="url" required placeholder="https://shp.ee/xxx" className={FIELD_CLASS} value={affLinkForm.url} onChange={(event) => setAffLinkForm((current) => ({ ...current, url: event.target.value }))} />
+          </label>
+          <label className="block space-y-2">
+            <span className="text-xs uppercase tracking-[0.24em] text-[var(--text-muted)]">Text template</span>
+            <input type="text" required placeholder="Shop đây nè 👉" className={FIELD_CLASS} value={affLinkForm.text_template} onChange={(event) => setAffLinkForm((current) => ({ ...current, text_template: event.target.value }))} />
+          </label>
+          <button type="submit" disabled={actionState['create-aff-link']} className={cx(BUTTON_PRIMARY, 'w-full')}>
+            <PlusCircle className="h-4 w-4" />
+            {actionState['create-aff-link'] ? 'Đang thêm...' : 'Thêm link'}
+          </button>
+        </form>
+        <div className="mt-5 rounded-[24px] border border-white/8 bg-black/10 px-4 py-4 text-sm leading-7 text-[var(--text-soft)]">
+          Sau khi video đăng thành công, hệ thống sẽ random 1 link đang bật và comment vào post.
+        </div>
+      </Panel>
+
+      <Panel className="2xl:col-span-7" eyebrow="Danh sách" title={`Link liên kết (${affLinks.length})`}>
+        {affLinks.length === 0 ? (
+          <EmptyState title="Chưa có link liên kết" description="Thêm link Shopee affiliate để tự động comment vào video." />
+        ) : (
+          <div className="space-y-4">
+            {affLinks.map((link) => (
+              <article key={link.id} className="rounded-[22px] border border-white/8 bg-black/10 p-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-medium text-white">{link.url}</div>
+                    <div className="mt-1 text-sm text-[var(--text-soft)]">{link.text_template}</div>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <StatusPill tone={link.is_active ? 'emerald' : 'rose'}>{link.is_active ? 'Đang bật' : 'Đã tắt'}</StatusPill>
+                      <StatusPill tone="slate" icon={Clock}>{link.created_at ? new Date(link.created_at).toLocaleDateString('vi-VN') : ''}</StatusPill>
+                    </div>
+                  </div>
+                </div>
+                <div className="mobile-action-stack mt-4">
+                  <button type="button" className={BUTTON_SECONDARY} onClick={() => handleToggleAffLink(link.id, link.is_active)} disabled={actionState[`aff-toggle-${link.id}`]}>
+                    {link.is_active ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+                    {link.is_active ? 'Tắt' : 'Bật'}
+                  </button>
+                  <button type="button" className={cx(BUTTON_GHOST, 'border-rose-400/20 bg-rose-400/10 text-rose-100 hover:border-rose-400/30 hover:bg-rose-400/15')} onClick={() => handleDeleteAffLink(link.id)} disabled={actionState[`aff-delete-${link.id}`]}>
+                    <Trash2 className="h-4 w-4" />
+                    {actionState[`aff-delete-${link.id}`] ? 'Đang xóa...' : 'Xóa'}
+                  </button>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </Panel>
+    </div>
+  );
+
   const renderSecuritySection = () => (
     <div className="grid gap-6 2xl:grid-cols-12">
       <Panel className="2xl:col-span-4" eyebrow="Phiên hiện tại" title="Tài khoản đang dùng">
@@ -2981,6 +3136,7 @@ function App() {
       case 'engagement': return renderEngagementSection();
       case 'messages': return renderMessagesSection();
       case 'operations': return renderOperationsSection();
+      case 'aff-links': return renderAffLinksSection();
       case 'security': return renderSecuritySection();
       case 'overview':
       default: return renderOverviewSection();

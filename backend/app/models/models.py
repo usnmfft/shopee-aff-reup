@@ -252,3 +252,13 @@ class RuntimeSetting(Base):
     updated_by_user_id = Column(String, nullable=True)
     created_at = Column(DateTime, default=utc_now, nullable=False)
     updated_at = Column(DateTime, default=utc_now, onupdate=utc_now, nullable=False)
+
+
+class AffLink(Base):
+    __tablename__ = "aff_links"
+
+    id = Column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    url = Column(String, nullable=False)
+    text_template = Column(String, nullable=False, default="Shop đây nè 👉")
+    is_active = Column(Boolean, default=True)
+    created_at = Column(DateTime, default=utc_now)

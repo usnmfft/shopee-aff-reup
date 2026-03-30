@@ -436,3 +436,81 @@ def send_page_message(recipient_id: str, message: str, access_token: str):
             details={"recipient_id": recipient_id, "error": str(exc)},
         )
         return {"error": str(exc)}
+
+
+def post_comment_to_fb(post_id: str, message: str, access_token: str):
+    try:
+        result = _graph_post(
+            f"{post_id}/comments",
+            data={"message": message, "access_token": access_token},
+            timeout=30,
+        )
+        if not result["ok"]:
+            log_structured(
+                "facebook_graph",
+                "warning",
+                "Facebook từ chối comment vào bài viết.",
+                details={"post_id": post_id, "message": result["message"]},
+            )
+            return {"error": result["message"], **(result.get("data") or {})}
+        return result["data"]
+    except Exception as exc:
+        log_structured(
+            "facebook_graph",
+            "error",
+            "Lỗi API comment vào bài viết Facebook.",
+            details={"post_id": post_id, "error": str(exc)},
+        )
+        return {"error": str(exc)}
+
+
+def get_user_pages(user_access_token: str):
+    """Lấy danh sách fanpage mà user quản lý từ User Access Token."""
+    try:
+        log_structured(
+            "facebook_graph",
+            "info",
+            "Đang lấy danh sách fanpage từ User Access Token.",
+            details={},
+        )
+        result = _graph_get(
+            "me/accounts",
+            params={
+                "fields": "id,name,access_token",
+                "access_token": user_access_token,
+                "limit": "100",
+            },
+            timeout=30,
+        )
+        if not result["ok"]:
+            log_structured(
+                "facebook_graph",
+                "warning",
+                "Facebook từ chối truy vấn danh sách fanpage.",
+                details={"message": result["message"]},
+            )
+            return {"error": result["message"]}
+
+        pages = []
+        for page in result["data"].get("data", []):
+            pages.append({
+                "page_id": page.get("id"),
+                "page_name": page.get("name"),
+                "access_token": page.get("access_token"),
+            })
+
+        log_structured(
+            "facebook_graph",
+            "info",
+            f"Đã lấy được {len(pages)} fanpage từ User Access Token.",
+            details={"count": len(pages)},
+        )
+        return pages
+    except Exception as exc:
+        log_structured(
+            "facebook_graph",
+            "error",
+            "Lỗi hệ thống khi lấy danh sách fanpage.",
+            details={"error": str(exc)},
+        )
+        return {"error": f"Lỗi hệ thống: {exc}"}

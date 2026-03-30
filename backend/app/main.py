@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
-from app.api import auth, campaigns, facebook, system, users, webhooks
+from app.api import aff_links, auth, campaigns, facebook, system, users, webhooks
 from app.api.auth import require_authenticated_user
 from app.core.config import settings
 from app.core.database import Base, SessionLocal, engine
@@ -67,6 +67,7 @@ app.include_router(facebook.router, dependencies=[Depends(require_authenticated_
 app.include_router(system.router, dependencies=[Depends(require_authenticated_user)])
 app.include_router(users.router, dependencies=[Depends(require_authenticated_user)])
 app.include_router(webhooks.router)
+app.include_router(aff_links.router, dependencies=[Depends(require_authenticated_user)])
 
 os.makedirs(settings.DOWNLOAD_DIR, exist_ok=True)
 app.mount("/downloads", StaticFiles(directory=settings.DOWNLOAD_DIR), name="downloads")
